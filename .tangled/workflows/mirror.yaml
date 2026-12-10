@@ -1,0 +1,30 @@
+# Mirror this repo to GitHub (read-only copy) on every push to main.
+# Needs the GITHUB_DEPLOY_KEY secret: the base64 of an ed25519 private key
+# whose public half is a write-enabled deploy key on the GitHub repo.
+
+when:
+  - event: ["push"]
+    branch: ["main"]
+
+engine: nixery
+
+clone:
+  depth: 0 # full history; pushing a shallow clone to GitHub fails
+
+dependencies:
+  nixpkgs:
+    - git
+    - openssh
+    - coreutils
+
+steps:
+  - name: push to github
+    command: |
+      set -eu
+      mkdir -p ~/.ssh
+      printf '%s' "$GITHUB_DEPLOY_KEY" | base64 -d > ~/.ssh/id_mirror
+      chmod 600 ~/.ssh/id_mirror
+      export GIT_SSH_COMMAND="ssh -i ~/.ssh/id_mirror -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+      git fetch --tags origin
+      git push --force git@github.com:asg017/dbshare.town-cli.git HEAD:refs/heads/main
+      git push --force --tags git@github.com:asg017/dbshare.town-cli.git
