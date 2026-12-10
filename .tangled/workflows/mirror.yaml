@@ -9,7 +9,7 @@ when:
 engine: nixery
 
 clone:
-  depth: 0 # full history; pushing a shallow clone to GitHub fails
+  depth: 0 # asks for full history, but the step below unshallows anyway
 
 dependencies:
   nixpkgs:
@@ -28,6 +28,12 @@ steps:
       printf '%s' "$GITHUB_DEPLOY_KEY" | base64 -d > "$HOME/.ssh/id_mirror"
       chmod 600 "$HOME/.ssh/id_mirror"
       export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/id_mirror -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$HOME/.ssh/known_hosts"
-      git fetch --tags origin
+      # Spindle's checkout is shallow even with depth: 0, and GitHub rejects a
+      # push from a shallow repo ("did not receive expected object").
+      if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+        git fetch --unshallow --tags origin
+      else
+        git fetch --tags origin
+      fi
       git push --force git@github.com:asg017/dbshare.town-cli.git HEAD:refs/heads/main
       git push --force --tags git@github.com:asg017/dbshare.town-cli.git
