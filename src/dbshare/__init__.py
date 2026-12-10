@@ -1,0 +1,1 @@
+"""dbshare command-line client."""

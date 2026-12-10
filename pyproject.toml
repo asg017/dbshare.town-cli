@@ -1,0 +1,23 @@
+[project]
+name = "dbshare"
+version = "0.1.0"
+description = "Publish SQLite databases on dbshare.town from the command line"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "atproto>=0.0.75",
+    "click>=8.5.1",
+    "questionary>=2.1.1",
+]
+
+[project.scripts]
+dbshare = "dbshare.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.4,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+]
