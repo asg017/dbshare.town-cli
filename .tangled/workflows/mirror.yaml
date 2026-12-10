@@ -21,10 +21,13 @@ steps:
   - name: push to github
     command: |
       set -eu
-      mkdir -p ~/.ssh
-      printf '%s' "$GITHUB_DEPLOY_KEY" | base64 -d > ~/.ssh/id_mirror
-      chmod 600 ~/.ssh/id_mirror
-      export GIT_SSH_COMMAND="ssh -i ~/.ssh/id_mirror -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+      # The nixery image has no /etc/passwd entry for uid 0, and ssh refuses to
+      # run without one ("No user exists for uid 0"). Add one if missing.
+      id -un >/dev/null 2>&1 || echo "root:x:0:0:root:$HOME:/bin/sh" >> /etc/passwd
+      mkdir -p "$HOME/.ssh"
+      printf '%s' "$GITHUB_DEPLOY_KEY" | base64 -d > "$HOME/.ssh/id_mirror"
+      chmod 600 "$HOME/.ssh/id_mirror"
+      export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/id_mirror -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$HOME/.ssh/known_hosts"
       git fetch --tags origin
       git push --force git@github.com:asg017/dbshare.town-cli.git HEAD:refs/heads/main
       git push --force --tags git@github.com:asg017/dbshare.town-cli.git
