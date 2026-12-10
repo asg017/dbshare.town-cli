@@ -112,7 +112,7 @@ def make_db(path, rows=10):
 def test_publish_push_edit_ls_rm(pds, tmp_path):
     db = make_db(tmp_path / 'births.db')
 
-    r = run('--json', 'publish', db, '--description', 'Births by county', '--license', 'CC0-1.0', '--listed', '--save')
+    r = run('--json', 'publish', db, '--description', 'Births by county', '--license', 'CC0-1.0', '--listed')
     assert r.exit_code == 0, r.output
     out = json.loads(r.stdout)
     rkey = out['rkey']
@@ -121,12 +121,11 @@ def test_publish_push_edit_ls_rm(pds, tmp_path):
     assert record['name'] == 'births'
     assert record['listed'] is True
     assert record['content']['format'] == 'sqlite'
-    assert json.loads((tmp_path / 'dbshare.json').read_text())['rkey'] == rkey
 
-    # push uses dbshare.json, swaps the blob, keeps metadata
+    # push to the page URL swaps the blob, keeps metadata
     make_db(tmp_path / 'births2.db', rows=500)
     first_blob = record['content']['file']['ref']['$link']
-    r = run('push', str(tmp_path / 'births2.db'))
+    r = run('push', str(tmp_path / 'births2.db'), out['url'])
     assert r.exit_code == 0, r.output
     record, _ = pds.records[rkey]
     assert record['content']['file']['ref']['$link'] != first_blob
@@ -141,23 +140,15 @@ def test_publish_push_edit_ls_rm(pds, tmp_path):
     r = run('ls')
     assert 'CA births' in r.output and 'unlisted' in r.output
 
-    r = run('rm', '--yes')
+    r = run('rm', out['uri'], '--yes')
     assert r.exit_code == 0, r.output
     assert rkey not in pds.records
-    assert not (tmp_path / 'dbshare.json').exists()
 
 
-def test_publish_refuses_to_overwrite_project_file(pds, tmp_path):
-    (tmp_path / 'dbshare.json').write_text('{}')
-    r = run('publish', make_db(tmp_path / 'a.db'), '--save')
-    assert r.exit_code != 0
-    assert 'already exists' in r.output
-    assert 'com.atproto.repo.uploadBlob' not in pds.calls
-
-
-def test_push_without_target_or_project_file(pds, tmp_path):
+def test_push_without_target(pds, tmp_path):
     r = run('push', make_db(tmp_path / 'a.db'))
-    assert r.exit_code != 0 and 'dbshare.json' in r.output
+    assert r.exit_code != 0 and 'database required' in r.output
+    assert 'com.atproto.repo.uploadBlob' not in pds.calls
 
 
 def test_push_to_someone_elses_database(pds, tmp_path):
@@ -250,6 +241,53 @@ def test_cancel_publishes_nothing(pds, tmp_path, monkeypatch):
     r = run('publish', make_db(tmp_path / 'births.db'))
     assert r.exit_code == 2
     assert 'com.atproto.repo.uploadBlob' not in pds.calls and not pds.records
+
+
+def test_publish_empty_then_push(pds, tmp_path):
+    r = run('--json', 'publish', '--empty', '--name', 'Congress legislators', '--license', 'CC0-1.0')
+    assert r.exit_code == 0, r.output
+    out = json.loads(r.stdout)
+    record, _ = pds.records[out['rkey']]
+    assert record['name'] == 'Congress legislators' and record['listed'] is False
+    blob = pds.blobs[record['content']['file']['ref']['$link']]
+    assert blob.startswith(b'SQLite format 3\x00') and len(blob) == 4096
+    path = tmp_path / 'blank.db'
+    path.write_bytes(blob)
+    conn = sqlite3.connect(path)
+    assert conn.execute('SELECT count(*) FROM sqlite_master').fetchone() == (0,)
+    conn.close()
+
+    r = run('push', make_db(tmp_path / 'real.db'), out['url'], '--listed')
+    assert r.exit_code == 0, r.output
+    record, _ = pds.records[out['rkey']]
+    assert record['listed'] is True and record['license'] == 'CC0-1.0'
+    assert record['content']['file']['size'] > 4096
+
+
+@pytest.mark.parametrize('args, message', [
+    (['--empty'], '--empty needs --name'),
+    (['--empty', '--license', 'MIT'], '--empty needs --name'),
+    ([], 'Missing argument FILE'),
+    (['FILE', '--empty', '--name', 'x'], 'not both'),
+])
+def test_publish_empty_usage_errors(pds, tmp_path, args, message):
+    args = [make_db(tmp_path / 'a.db') if a == 'FILE' else a for a in args]
+    r = run('publish', *args)
+    assert r.exit_code == 2 and message in r.output
+    assert 'com.atproto.repo.uploadBlob' not in pds.calls
+
+
+def test_publish_empty_prompts_for_name(pds, monkeypatch):
+    from dbshare import prompts
+
+    asked = []
+    monkeypatch.setattr(prompts, 'can_prompt', lambda: True)
+    monkeypatch.setattr(prompts, 'ask_metadata', lambda name, summary: asked.append((name, summary)) or
+                        {'name': 'Asked', 'description': '', 'license': '', 'licenseText': None, 'listed': False})
+    r = run('--json', 'publish', '--empty')
+    assert r.exit_code == 0, r.output
+    assert asked == [('', 'New empty database (no tables); `dbshare push` its data later.')]
+    assert pds.records[json.loads(r.stdout)['rkey']][0]['name'] == 'Asked'
 
 
 def test_prompt_disabled_env(monkeypatch):

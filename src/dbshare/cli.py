@@ -14,9 +14,6 @@ from . import auth, prompts, records, sqlite_prep
 from .records import COLLECTION, SQLITE_MIME
 from .xrpc import XrpcError
 
-PROJECT_FILE = 'dbshare.json'
-
-
 class Ctx:
     def __init__(self, account: str | None, as_json: bool) -> None:
         self.account_flag = account
@@ -187,14 +184,7 @@ def result(acct: auth.Account, rkey: str, record: dict[str, t.Any]) -> dict[str,
     }
 
 
-# ---------- targets and dbshare.json ----------
-
-
-def read_project(path: str) -> dict[str, t.Any] | None:
-    try:
-        return json.loads(Path(path).read_text())
-    except FileNotFoundError:
-        return None
+# ---------- targets ----------
 
 
 def cancelled(what: str = 'Nothing was changed.') -> t.NoReturn:
@@ -202,30 +192,22 @@ def cancelled(what: str = 'Nothing was changed.') -> t.NoReturn:
     raise click.exceptions.Exit(2)  # gh exits 2 on cancel too
 
 
-def resolve_target(acct: auth.Account, target: str | None, project: str, verb: str = 'use') -> str:
-    """The rkey from TARGET, else dbshare.json, else (in a terminal) a list to pick from."""
+def resolve_target(acct: auth.Account, target: str | None, verb: str = 'use') -> str:
+    """The rkey from TARGET, else (in a terminal) a list to pick from."""
     if target:
         authority, rkey = records.parse_target(target)
         if authority and authority not in (acct.did, acct.handle):
             raise click.ClickException(f'{target} belongs to {authority}, not to {acct.authority}.')
         return rkey
-    saved = read_project(project)
-    if not saved:
-        if not prompts.can_prompt():
-            raise click.ClickException(
-                f'database required when not running interactively: pass its rkey or URL, '
-                f'or run from a folder with a {PROJECT_FILE} (see `dbshare publish --save`).'
-            )
-        rows = list_databases(acct)
-        if not rows:
-            raise click.ClickException('You have no databases yet. Publish one with `dbshare publish FILE`.')
-        picked = prompts.pick_database([(r['rkey'], database_label(r)) for r in rows], f'Which database do you want to {verb}?')
-        if picked is None:
-            cancelled()
-        return picked
-    if saved.get('did') != acct.did:
-        raise click.ClickException(f"{project} is for {saved.get('did')}, but you're signed in as {acct.did}.")
-    return saved['rkey']
+    if not prompts.can_prompt():
+        raise click.ClickException('database required when not running interactively: pass its dbshare.town URL, at:// URI or rkey.')
+    rows = list_databases(acct)
+    if not rows:
+        raise click.ClickException('You have no databases yet. Publish one with `dbshare publish FILE`.')
+    picked = prompts.pick_database([(r['rkey'], database_label(r)) for r in rows], f'Which database do you want to {verb}?')
+    if picked is None:
+        cancelled()
+    return picked
 
 
 def list_databases(acct: auth.Account) -> list[dict[str, t.Any]]:
@@ -260,7 +242,6 @@ def get_record(acct: auth.Account, rkey: str) -> tuple[dict[str, t.Any], str]:
     return data['value'], data['cid']
 
 
-project_option = click.option('--project', default=PROJECT_FILE, show_default=True, help='File that remembers which database this folder publishes.')
 check_option = click.option('--check', is_flag=True, help='Run PRAGMA quick_check before uploading.')
 
 
@@ -268,15 +249,14 @@ check_option = click.option('--check', is_flag=True, help='Run PRAGMA quick_chec
 
 
 @cli.command()
-@click.argument('file', type=click.Path(exists=True, dir_okay=False))
+@click.argument('file', type=click.Path(exists=True, dir_okay=False), required=False)
 @metadata_options(required_name=True)
-@click.option('--save', is_flag=True, help=f'Write the new rkey to {PROJECT_FILE}, so `dbshare push FILE` updates it later.')
-@project_option
+@click.option('--empty', is_flag=True, help='Publish a blank database instead of FILE, to get its URL now and `dbshare push` the data later. Needs --name.')
 @check_option
 @click.option('--dry-run', is_flag=True, help="Check the file and show the record that would be created. Doesn't sign in or upload.")
 @pass_ctx
 @handle_errors
-def publish(ctx: Ctx, file: str, name: str | None, description: str | None, license_: str | None, license_file: t.TextIO | None, listed: bool | None, save: bool, project: str, check: bool, dry_run: bool) -> None:
+def publish(ctx: Ctx, file: str, name: str | None, description: str | None, license_: str | None, license_file: t.TextIO | None, listed: bool | None, empty: bool, check: bool, dry_run: bool) -> None:
     """Upload FILE and create a new database record.
 
     \b
@@ -285,18 +265,30 @@ def publish(ctx: Ctx, file: str, name: str | None, description: str | None, lice
     create`). Pass any metadata option, pipe stdin/stdout, or set
     DBSHARE_PROMPT_DISABLED to skip the questions; the name then defaults to
     the file name.
+
+    \b
+    With --empty instead of FILE, it publishes a blank SQLite file (no tables)
+    so the database has a URL before its data exists; replace the file later
+    with `dbshare push`.
     """
+    if empty == (file is not None):
+        raise click.UsageError('Pass FILE or --empty, not both.' if empty else 'Missing argument FILE (or pass --empty).')
     given = any(v is not None for v in (name, description, license_, license_file, listed))
-    fields = collect_fields(name or Path(file).stem, description, license_, license_file, listed)
-    if save and Path(project).exists():
-        raise click.ClickException(f'{project} already exists. Use `dbshare push` to update that database, or remove the file.')
+    will_prompt = not given and prompts.can_prompt()
+    if empty and name is None and not will_prompt:
+        raise click.UsageError('--empty needs --name: there is no file name to use.')
+    label = 'empty database' if empty else file
+    default_name = '' if empty else Path(file).stem
+    # With --empty and the prompts, the name is asked for; None skips validating it here.
+    fields = collect_fields(name or default_name or None, description, license_, license_file, listed)
     # Sign-in problems show up before any questions are asked.
     acct = None if dry_run else ctx.account()
-    with sqlite_prep.prepare(file, check=check) as prepared:
+    with (sqlite_prep.empty() if empty else sqlite_prep.prepare(file, check=check)) as prepared:
         show_notes(prepared)
-        if not given and prompts.can_prompt():
+        if will_prompt:
+            summary = 'New empty database (no tables); `dbshare push` its data later.' if empty else describe(file, prepared.path)
             try:
-                answers = prompts.ask_metadata(Path(file).stem, describe(file, prepared.path))
+                answers = prompts.ask_metadata(default_name, summary)
             except KeyboardInterrupt:
                 raise click.Abort() from None
             if answers is None:
@@ -311,18 +303,14 @@ def publish(ctx: Ctx, file: str, name: str | None, description: str | None, lice
             else:
                 click.echo(f'Dry run: would upload {_mb(size)} and create this {COLLECTION} record:\n')
                 click.echo(json.dumps(record, indent=2, ensure_ascii=False))
-                if save:
-                    click.echo(f'\nand write the new rkey to {project}.')
             return
         assert acct is not None
-        content = upload_prepared(acct, file, prepared)
+        content = upload_prepared(acct, label, prepared)
     record = records.new_record(fields, content)
     data = acct.xrpc.procedure('com.atproto.repo.createRecord', {'repo': acct.did, 'collection': COLLECTION, 'record': record})
     rkey = data['uri'].rsplit('/', 1)[-1]
     out = result(acct, rkey, record)
-    if save:
-        Path(project).write_text(json.dumps({'did': acct.did, 'rkey': rkey, 'url': out['url']}, indent=2) + '\n')
-    emit(ctx, out, f"Published {record['name']}\n  {out['url']}\n  rkey: {rkey}" + (f'\n  saved to {project}' if save else ''))
+    emit(ctx, out, f"Published {record['name']}\n  {out['url']}\n  rkey: {rkey}")
 
 
 def describe(file: str, path: str) -> str:
@@ -346,19 +334,19 @@ def describe(file: str, path: str) -> str:
 @click.argument('file', type=click.Path(exists=True, dir_okay=False))
 @click.argument('target', required=False)
 @metadata_options()
-@project_option
 @check_option
 @pass_ctx
 @handle_errors
-def push(ctx: Ctx, file: str, target: str | None, name: str | None, description: str | None, license_: str | None, license_file: t.TextIO | None, listed: bool | None, project: str, check: bool) -> None:
+def push(ctx: Ctx, file: str, target: str | None, name: str | None, description: str | None, license_: str | None, license_file: t.TextIO | None, listed: bool | None, check: bool) -> None:
     """Replace the file of an existing database with FILE.
 
-    TARGET is the database's rkey, at:// URI or dbshare.town URL; without it,
-    the rkey comes from dbshare.json. Metadata options change those fields too.
+    TARGET is the database's dbshare.town URL, at:// URI or rkey; without it,
+    in a terminal, you pick from a list. Metadata options change those fields
+    too.
     """
     changes = collect_fields(name, description, license_, license_file, listed)
     acct = ctx.account()
-    rkey = resolve_target(acct, target, project, 'replace the file of')
+    rkey = resolve_target(acct, target, 'replace the file of')
     current, cid = get_record(acct, rkey)  # before uploading, so a wrong rkey fails fast
     content = upload(acct, file, check)
     record = records.updated_record(current, changes, content)
@@ -370,10 +358,9 @@ def push(ctx: Ctx, file: str, target: str | None, name: str | None, description:
 @cli.command()
 @click.argument('target', required=False)
 @metadata_options()
-@project_option
 @pass_ctx
 @handle_errors
-def edit(ctx: Ctx, target: str | None, name: str | None, description: str | None, license_: str | None, license_file: t.TextIO | None, listed: bool | None, project: str) -> None:
+def edit(ctx: Ctx, target: str | None, name: str | None, description: str | None, license_: str | None, license_file: t.TextIO | None, listed: bool | None) -> None:
     """Change a database's metadata without uploading a new file.
 
     \b
@@ -385,7 +372,7 @@ def edit(ctx: Ctx, target: str | None, name: str | None, description: str | None
     if interactive and not prompts.can_prompt():
         raise click.ClickException('Nothing to change: pass --name, --description, --license, --license-file or --listed/--unlisted.')
     acct = ctx.account()
-    rkey = resolve_target(acct, target, project, 'edit')
+    rkey = resolve_target(acct, target, 'edit')
     current, cid = get_record(acct, rkey)
     if interactive:
         click.echo(f"Editing {current.get('name')} ({rkey})", err=True)
@@ -422,11 +409,10 @@ def ls(ctx: Ctx) -> None:
 
 @cli.command()
 @click.argument('target', required=False)
-@project_option
 @click.option('--yes', '-y', is_flag=True, help="Don't ask for confirmation.")
 @pass_ctx
 @handle_errors
-def rm(ctx: Ctx, target: str | None, project: str, yes: bool) -> None:
+def rm(ctx: Ctx, target: str | None, yes: bool) -> None:
     """Delete a database record. Its file is removed from your PDS later.
 
     Asks first in a terminal; elsewhere --yes is required.
@@ -434,13 +420,11 @@ def rm(ctx: Ctx, target: str | None, project: str, yes: bool) -> None:
     if not yes and not prompts.can_prompt():
         raise click.ClickException('--yes required when not running interactively')
     acct = ctx.account()
-    rkey = resolve_target(acct, target, project, 'delete')
+    rkey = resolve_target(acct, target, 'delete')
     current, cid = get_record(acct, rkey)
     if not yes and not click.confirm(f"Delete {current.get('name')} ({rkey})? This can't be undone", default=False):
         cancelled()
     acct.xrpc.procedure('com.atproto.repo.deleteRecord', {'repo': acct.did, 'collection': COLLECTION, 'rkey': rkey, 'swapRecord': cid})
-    if not target and (saved := read_project(project)) and saved.get('rkey') == rkey:
-        Path(project).unlink()
     emit(ctx, {'deleted': f'at://{acct.did}/{COLLECTION}/{rkey}'}, f"Deleted {current.get('name')}.")
 
 

@@ -1,5 +1,5 @@
 name: Publish to dbshare
-description: Upload a SQLite database to your PDS and publish or update it on dbshare.town.
+description: Upload a new SQLite file for an existing dbshare.town database.
 branding:
   icon: database
   color: blue
@@ -16,34 +16,29 @@ inputs:
     required: true
   target:
     description: >-
-      rkey, at:// URI or dbshare.town URL of the database to update. Empty: use
-      dbshare.json in working-directory if it exists, else publish a new database.
-    required: false
-    default: ''
+      dbshare.town URL, at:// URI or rkey of the database to update. Publish it
+      once with `dbshare publish` first.
+    required: true
   name:
-    description: Display name. When publishing, defaults to the file name.
+    description: Display name. Empty leaves it as is.
     required: false
     default: ''
   description:
-    description: Description.
+    description: Description. Empty leaves it as is.
     required: false
     default: ''
   license:
-    description: License, e.g. CC-BY-4.0.
+    description: License, e.g. CC-BY-4.0. Empty leaves it as is.
     required: false
     default: ''
   listed:
-    description: '"true" or "false" to change whether it appears in dbshare listings. Empty leaves it as is (new databases are unlisted).'
+    description: '"true" or "false" to change whether it appears in dbshare listings. Empty leaves it as is.'
     required: false
     default: ''
   pds:
     description: PDS URL, to skip resolving it from the account's DID document.
     required: false
     default: ''
-  working-directory:
-    description: Where dbshare.json lives.
-    required: false
-    default: .
 
 outputs:
   rkey:
@@ -62,7 +57,6 @@ runs:
     - uses: astral-sh/setup-uv@v6
     - id: publish
       shell: bash
-      working-directory: ${{ inputs.working-directory }}
       env:
         DBSHARE_IDENTIFIER: ${{ inputs.identifier }}
         DBSHARE_APP_PASSWORD: ${{ inputs.app-password }}
@@ -86,11 +80,10 @@ runs:
           *) echo "::error::listed must be true, false or empty"; exit 1 ;;
         esac
         dbshare() { uv run --quiet --project "$GITHUB_ACTION_PATH" dbshare --json "$@"; }
-        if [ -n "$TARGET" ] || [ -f dbshare.json ]; then
-          out=$(dbshare push "$FILE" ${TARGET:+"$TARGET"} "${args[@]}")
-        else
-          out=$(dbshare publish "$FILE" "${args[@]}")
+        if [ -z "$TARGET" ]; then
+          echo "::error::target is required: the URL of a database published with \`dbshare publish\`"; exit 1
         fi
+        out=$(dbshare push "$FILE" "$TARGET" "${args[@]}")
         echo "$out"
         for key in rkey url uri; do
           echo "$key=$(jq -r ".$key" <<<"$out")" >> "$GITHUB_OUTPUT"

@@ -7,8 +7,9 @@ record, exactly as the web app does it.
 ```sh
 uv tool install .            # or: uvx --from . dbshare …
 dbshare login you.bsky.social
-dbshare publish births.db --name "CA births" --license CC0-1.0 --listed --save
-dbshare push births.db       # later: replace the file, keep the metadata
+dbshare publish births.db --name "CA births" --license CC0-1.0 --listed
+# later: replace the file, keep the metadata
+dbshare push births.db https://dbshare.town/@you.bsky.social/3l…
 ```
 
 ## Commands
@@ -18,7 +19,8 @@ dbshare push births.db       # later: replace the file, keep the metadata
 | `login HANDLE [--no-browser]` | Sign in with OAuth. `--no-browser` prints the URL and has you paste back the redirect, for SSH sessions. |
 | `logout [HANDLE]` | Revoke and forget the saved session. |
 | `whoami` | Account, PDS and sign-in method in use. |
-| `publish FILE [meta] [--save]` | Upload and create a new database. `--save` writes `dbshare.json` with its rkey. |
+| `publish FILE [meta]` | Upload and create a new database. Prints its URL and rkey. |
+| `publish --empty --name NAME [meta]` | Create a database with a blank SQLite file, to get its URL before the data exists. |
 | `push FILE [TARGET] [meta]` | Upload a new file for an existing database. |
 | `edit [TARGET] [meta]` | Change metadata only. |
 | `ls` | Your databases. |
@@ -28,9 +30,10 @@ Metadata options: `--name`, `--description`, `--license`, `--license-file`,
 `--listed/--unlisted`. On `push` and `edit` only the options you pass change;
 `--description ""` removes a description.
 
-`TARGET` is an rkey, an `at://` URI or a dbshare.town page URL. Without it, the
-rkey comes from `dbshare.json` in the current folder (`--project` to point
-elsewhere). `--json` on any command prints machine-readable output.
+`TARGET` is a dbshare.town page URL, an `at://` URI or an rkey. Without it, a
+terminal session asks you to pick from your databases; elsewhere it's an error.
+The URL is the easiest to keep in a script. A URL or URI for another account is
+refused. `--json` on any command prints machine-readable output.
 
 Before uploading, the CLI checks that the file is SQLite and under your PDS's
 `blobUploadLimit`. If the database is in WAL mode or has an uncheckpointed `-wal`
@@ -60,18 +63,22 @@ separate account if that matters.
 
 ## GitHub Actions
 
-Publish once locally with `--save` and commit `dbshare.json`, then:
+Publish once locally, then put its URL in `target`. If the data only exists in
+CI, start with a placeholder: `dbshare publish --empty --name "CA births"`
+creates the database with a blank 4 kB SQLite file, and the first run replaces
+it. Pass `listed: true` on that run if it should appear in listings.
 
 ```yaml
 - uses: <owner>/dbshare.town/cli@main
   with:
     file: data/births.db
+    target: https://dbshare.town/@you.bsky.social/3l…
     identifier: you.bsky.social
     app-password: ${{ secrets.DBSHARE_APP_PASSWORD }}
 ```
 
-Without `dbshare.json` or a `target`, the action publishes a new database each
-run. Outputs: `rkey`, `url`, `uri`.
+The action only updates an existing database; it never creates one. Outputs:
+`rkey`, `url`, `uri`.
 
 ## Not yet
 

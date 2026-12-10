@@ -80,3 +80,16 @@ def _quick_check(path: str) -> None:
         conn.close()
     if rows != ['ok']:
         raise ValueError(f'{path} failed PRAGMA quick_check: {"; ".join(rows[:5])}')
+
+
+def empty() -> Prepared:
+    """A blank SQLite database (one page, no tables) in a temporary folder, for
+    publishing a placeholder whose file is replaced later."""
+    tempdir = tempfile.TemporaryDirectory(prefix='dbshare-')
+    out = os.path.join(tempdir.name, 'empty.db')
+    conn = sqlite3.connect(out)
+    try:
+        conn.execute('VACUUM')  # writes the header page; a bare connect leaves 0 bytes
+    finally:
+        conn.close()
+    return Prepared(out, [], tempdir)
