@@ -1,6 +1,6 @@
 [project]
 name = "dbshare"
-version = "0.1.0"
+version = "0.0.0a1"
 description = "Publish SQLite databases on dbshare.town from the command line"
 readme = "README.md"
 requires-python = ">=3.12"
