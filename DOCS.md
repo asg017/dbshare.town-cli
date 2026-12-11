@@ -61,24 +61,25 @@ When `DBSHARE_APP_PASSWORD` is set it wins over any saved OAuth session. An app
 password can write any record in the account, not just dbshare ones; use a
 separate account if that matters.
 
-## GitHub Actions
+## CI
 
-Publish once locally, then put its URL in `target`. If the data only exists in
-CI, start with a placeholder: `dbshare publish --empty --name "CA births"`
+Publish once locally, then use its URL as the `push` target. If the data only
+exists in CI, start with a placeholder: `dbshare publish --empty --name "CA births"`
 creates the database with a blank 4 kB SQLite file, and the first run replaces
-it. Pass `listed: true` on that run if it should appear in listings.
+it. Pass `--listed` on that run if it should appear in listings.
+
+Any CI with [uv](https://docs.astral.sh/uv/) can run it with `uvx`. In GitHub
+Actions:
 
 ```yaml
-- uses: <owner>/dbshare.town/cli@main
-  with:
-    file: data/births.db
-    target: https://dbshare.town/@you.bsky.social/3l…
-    identifier: you.bsky.social
-    app-password: ${{ secrets.DBSHARE_APP_PASSWORD }}
+- uses: astral-sh/setup-uv@v6
+- run: uvx dbshare push data/births.db https://dbshare.town/@you.bsky.social/3l…
+  env:
+    DBSHARE_IDENTIFIER: you.bsky.social
+    DBSHARE_APP_PASSWORD: ${{ secrets.DBSHARE_APP_PASSWORD }}
 ```
 
-The action only updates an existing database; it never creates one. Outputs:
-`rkey`, `url`, `uri`.
+Add `--json` to get the `rkey`, `url` and `uri` back.
 
 ## Not yet
 

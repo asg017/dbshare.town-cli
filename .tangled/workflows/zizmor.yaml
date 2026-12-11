@@ -1,0 +1,19 @@
+# Audit the GitHub Actions files (.github/workflows/*, action.yml) with zizmor.
+# Runs offline: no GitHub token is stored on Tangled, so online-only audits
+# (impostor-commit, known-vulnerable-actions, ...) are skipped.
+
+when:
+  - event: ["push", "pull_request"]
+    branch: ["main"]
+
+engine: nixery
+
+dependencies:
+  nixpkgs:
+    - zizmor
+
+steps:
+  - name: zizmor
+    command: |
+      zizmor --version
+      zizmor --offline .

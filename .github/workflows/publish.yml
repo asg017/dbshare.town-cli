@@ -1,0 +1,45 @@
+# Publish to PyPI with Trusted Publishing (OIDC): no API token is stored anywhere.
+# Runs on the GitHub mirror when a version tag (e.g. v0.1.0) arrives from Tangled.
+# PyPI publisher config: owner asg017, repo dbshare.town-cli,
+# workflow publish.yml, environment pypi.
+
+name: publish
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false # never cancel a publish midway
+
+jobs:
+  publish:
+    name: Publish to PyPI
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write # lets uv request the OIDC token that PyPI exchanges
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: false # never restore a cache into a release build
+
+      - name: Check tag matches project version
+        run: |
+          version="$(uv version --short)"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match pyproject version $version" >&2
+            exit 1
+          fi
+
+      - run: uv build
+
+      - run: uv publish --trusted-publishing always
